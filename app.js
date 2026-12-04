@@ -254,10 +254,10 @@
 
   /* ---------- derived ---------- */
   function openFlags() {
-    var out = (S.flags || []).filter(function (f) { return f.status !== 'sorted'; }).map(function (f) {
+    var out = (S.flags || []).filter(function (f) { return !closedStatus(f.status); }).map(function (f) {
       return { id: f.id, text: f.text, by: f.raised_by || f.source, time: f.time, manual: true };
     });
-    var noSup = S.items.filter(function (i) { return !i.supplier || same(i.supplier, 'TBC'); });
+    var noSup = liveItems().filter(function (i) { return (!i.supplier || same(i.supplier, 'TBC')); });
     if (noSup.length) out.push({ text: noSup.length + ' item' + (noSup.length > 1 ? 's' : '') + ' with no supplier: ' + noSup.slice(0, 4).map(function (i) { return i.item; }).join(', ') + (noSup.length > 4 ? '…' : ''), auto: 'nosupplier' });
     needs().forEach(function (r) {
       if (!bookedAs(r)) out.push({ text: 'No ' + r + ' booked yet. ' + bookers() + ' to book one?', auto: 'need', role: r });
@@ -272,10 +272,10 @@
       if (got) { out.push({ text: first(got.name) + ' is booked as ' + (got.role || 'crew').toLowerCase() + ' now. Put their name on: ' + l.slice(0, 3).join(', ') + (l.length > 3 ? '…' : ''), auto: 'unnamed' }); return; }
       out.push({ text: w.replace(UNNAMED, '') + ' not booked yet, so nobody\'s bringing: ' + l.slice(0, 3).join(', ') + (l.length > 3 ? '…' : '') + '. ' + bookers() + ' to book one?', auto: 'unnamed' });
     });
-    var unc = S.items.filter(function (i) { return !i.confirmed; });
+    var unc = liveItems().filter(function (i) { return !i.confirmed; });
     if (unc.length) out.push({ text: unc.length + ' item' + (unc.length > 1 ? 's' : '') + ' not confirmed yet', auto: 'unconfirmed' });
     var counts = {};
-    S.items.forEach(function (i) { var k = i.item.trim().toLowerCase(); counts[k] = (counts[k] || []).concat(i); });
+    liveItems().forEach(function (i) { var k = i.item.trim().toLowerCase(); counts[k] = (counts[k] || []).concat(i); });
     Object.keys(counts).forEach(function (k) {
       var l = counts[k];
       if (l.length > 1) {
@@ -287,7 +287,17 @@
   }
 
   function myTasks() { return S.tasks.filter(function (t) { return same(t.who, S.me.name) || same(t.who, 'everyone'); }); }
-  function myItems() { return S.items.filter(function (i) { return same(i.owner, S.me.name) || same(i.asked_by, S.me.name); }); }
+  function myItems() { return liveItems().filter(function (i) { return same(i.owner, S.me.name) || same(i.asked_by, S.me.name); }); }
+  // Tidy lists: flags that are sorted/answered/cancelled are closed; kit marked qty 0 or DROPPED/CUT is off the job.
+  function closedStatus(st) { return /^(sorted|answered|cancelled|canceled|done|resolved|closed)/i.test(String(st || '').trim()); }
+  function dropped(i) { return String(i.qty || '').trim() === '0' || /\b(DROPPED|CUT)\b/.test(String(i.item || '')); }
+  function liveItems() { return S.items.filter(function (i) { return !dropped(i); }); }
+  // A fold: a "Done (n)" line that opens to show finished things, so lists lead with what's left.
+  function fold(k, title, n, inner) {
+    if (!n) return '';
+    var open = !!(ui.folds && ui.folds[k]);
+    return '<section class="fold"><button class="link grey foldbtn" data-act="fold" data-k="' + esc(k) + '">' + (open ? '▾ ' : '▸ ') + esc(title) + ' <span class="grey">(' + n + ')</span></button>' + (open ? inner : '') + '</section>';
+  }
   function tasksOf(name) { return S.tasks.filter(function (t) { return same(t.who, name); }); }
 
   /* ---------- render ---------- */
@@ -356,7 +366,7 @@
 
   function header() {
     var j = S.job;
-    var items = S.items, conf = items.filter(function (i) { return i.confirmed; }).length, packed = items.filter(function (i) { return i.packed; }).length;
+    var items = liveItems(), conf = items.filter(function (i) { return i.confirmed; }).length, packed = items.filter(function (i) { return i.packed; }).length;
     var h = '<header>';
     h += '<div class="top"><span class="brand">Hymn Sheet</span><span class="me">' + esc(S.me.name) + (S.me.role ? ' · ' + esc(S.me.role) : '') + '</span></div>';
     if (S.jobs && S.jobs.length > 1) {
@@ -434,7 +444,9 @@
     h += '<div class="filters">' + filters.map(function (f) {
       return '<button class="' + (ui.filter === f[0] ? 'on' : '') + '" data-act="filter" data-f="' + f[0] + '">' + f[1] + '</button>';
     }).join('') + '</div>';
-    var list = S.items.filter(function (i) {
+    var all = ui.filter === 'all';
+    var list = liveItems().filter(function (i) {
+      if (all && i.packed && !(ui.keep && ui.keep[i.id])) return false;
       if (ui.filter === 'unconfirmed') return !i.confirmed;
       if (ui.filter === 'unpacked') return !i.packed;
       if (ui.filter === 'nosupplier') return !i.supplier || same(i.supplier, 'TBC');
@@ -443,12 +455,17 @@
     var groups = {};
     list.forEach(function (i) { (groups[i.dept || 'Other'] = groups[i.dept || 'Other'] || []).push(i); });
     var names = Object.keys(groups).sort(byDept);
-    if (!names.length) h += '<p class="grey gap">Nothing here.</p>';
+    if (!names.length) h += '<p class="grey gap">' + (all ? 'Everything\'s packed.' : 'Nothing here.') + '</p>';
     names.forEach(function (d) {
       h += '<section id="dept-' + esc(String(d).toLowerCase()) + '"><h2>' + esc(d) + ' <span class="grey">(' + groups[d].length + ')</span></h2><ul class="items">';
       groups[d].forEach(function (i) { h += itemRow(i); });
       h += '</ul></section>';
     });
+    if (all) {
+      var pk = liveItems().filter(function (i) { return i.packed && !(ui.keep && ui.keep[i.id]); }), dr = S.items.filter(dropped);
+      h += fold('kitpacked', 'Packed', pk.length, '<ul class="items">' + pk.map(itemRow).join('') + '</ul>');
+      h += fold('kitdropped', 'Dropped from the job', dr.length, '<ul class="items">' + dr.map(itemRow).join('') + '</ul>');
+    }
     h += addItemBlock();
     h += '<p class="grey small gap">Tick the box when it\'s packed at prep. Anything new goes on here, not WhatsApp.</p>';
     return h;
@@ -607,7 +624,7 @@
     Video: ['monitor', 'playback', 'teradek', 'video']
   };
   function hasWord(t, words) { t = ' ' + t.toLowerCase() + ' '; return words.some(function (w) { return new RegExp('[^a-z0-9]' + w.replace(/\s/g, '\\s') + '[^a-z]').test(t); }); }
-  function sheetFlags() { return (S.flags || []).filter(function (f) { return f.status !== 'sorted'; }); }
+  function sheetFlags() { return (S.flags || []).filter(function (f) { return !closedStatus(f.status); }); }
   // Steadicam ops get Steadicam flags as theirs & other camera flags to think about; everyone else gets their department's.
   function flagWordsFor(c) {
     var role = String(c.role || '').toLowerCase();
@@ -705,7 +722,7 @@
         else r += '<span></span>';
         return r + '</li>';
       }).join('') + '</ol>';
-      var cnt = S.items.filter(function (i) { return same(i.dept, c.list); }).length;
+      var cnt = liveItems().filter(function (i) { return same(i.dept, c.list); }).length;
       if (cnt) h += '<p class="seeitems"><button class="link" data-act="jump" data-to="dept-' + esc(String(c.list).toLowerCase()) + '">See the ' + cnt + ' item' + (cnt > 1 ? 's' : '') + ' ↓</button></p>';
     }
     return h + '</div>';
@@ -833,7 +850,7 @@
     h += '<div class="chips">' + jump('todo', 'To-dos', todo.length + mf.length + mc.length);
     if (tf.length) h += jump('think', 'To think about', tf.length);
     if (reads.length) h += jump('plan', 'Your plan', reads.length);
-    if (!S.me.admin) h += jump('mykit', 'Your kit', mi.length);
+    if (!S.me.admin) h += jump('mykit', 'Your kit', mi.filter(function (i) { return !i.packed; }).length);
     if (docs.length) h += jump('docs', 'All documents', docs.length);
     if (tourSeen() && !ui.tour) h += '<button class="chip" data-act="tour">How it works</button>';
     h += '</div></section>';
@@ -848,12 +865,14 @@
 
     if (!S.me.admin) {
       h += '<section id="mykit"><h2>Your kit <span class="grey">(' + mi.length + ')</span></h2><p class="grey small">Kit you bring or asked for. Tick it when it\'s packed.</p>';
-      h += '<ul class="items">' + mi.map(itemRow).join('') + '</ul>';
+      var kept = function (i) { return !i.packed || (ui.keep && ui.keep[i.id]); }, miLeft = mi.filter(kept), miDone = mi.filter(function (i) { return !kept(i); });
+      h += miLeft.length ? '<ul class="items">' + miLeft.map(itemRow).join('') + '</ul>' : '<p class="grey">All packed.</p>';
+      h += fold('mypacked', 'Packed', miDone.length, '<ul class="items">' + miDone.map(itemRow).join('') + '</ul>');
       h += addItemBlock();
       h += '<p class="gap"><button class="wide' + (meRow.kit_done ? ' on' : '') + '" data-act="kitdone">' + (meRow.kit_done ? 'My kit is all on the sheet · ' + esc(meRow.kit_done) : 'I\'ve added all my kit') + '</button></p>';
       h += '<p><a class="btn wide-btn update" target="_blank" rel="noopener" href="' + esc(myUpdate()) + '">Send my update</a></p></section>';
     }
-    if (done.length) h += '<section><h2>Done <span class="grey">(' + done.length + ')</span></h2><ul class="items">' + done.map(taskRow).join('') + '</ul></section>';
+    h += fold('mydone', 'Done', done.length, '<ul class="items">' + done.map(taskRow).join('') + '</ul>');
     h += askForm() + asksList();
     h += taskAdder();
 
@@ -877,7 +896,8 @@
     h += '<label>Task<input name="task" id="task_text" data-keep="task_text" placeholder="e.g. Check Rialto is on the MCX quote"></label>';
     h += '<label>By<input name="due" id="task_due" data-keep="task_due" placeholder="e.g. Wed 12:00"></label>';
     h += '<div class="row"><button type="submit">Add task</button></div></form></section>';
-    h += '<section><h2>All tasks</h2><ul class="items">' + S.tasks.map(taskRow).join('') + '</ul></section>';
+    var openT = S.tasks.filter(function (t) { return !t.done; });
+    h += fold('alltasks', 'Everyone\'s open tasks', openT.length, '<ul class="items">' + openT.map(taskRow).join('') + '</ul>');
     return h;
   }
 
@@ -1027,7 +1047,7 @@
     var L = ['Hey ' + first(c.name) + ',', ''];
     var t = tasksOf(c.name).filter(function (x) { return !x.done; });
     if (t.length) { L.push('Your bits for ' + S.job.title + ':'); t.forEach(function (x) { L.push('- ' + x.task + (x.due ? ' (by ' + x.due + ')' : '')); }); L.push(''); }
-    var k = S.items.filter(function (i) { return (same(i.owner, c.name) || same(i.asked_by, c.name)) && (!i.confirmed || !i.supplier || same(i.supplier, 'TBC')); });
+    var k = liveItems().filter(function (i) { return (same(i.owner, c.name) || same(i.asked_by, c.name)) && (!i.confirmed || !i.supplier || same(i.supplier, 'TBC')); });
     if (k.length) { L.push('Still open on your kit:'); k.forEach(function (i) { L.push('- ' + i.item + ': ' + (!i.supplier || same(i.supplier, 'TBC') ? 'no supplier yet' : 'not confirmed yet')); }); L.push(''); }
     sectionsFor(c).forEach(function (x) { L.push(x.title + ':'); x.lines.forEach(function (l) { if (l.trim()) L.push(l.replace(/^\s*•\s+/, '- ')); }); L.push(''); });
     if (c.key) { L.push('Everything\'s on here, tick stuff off as it\'s sorted:'); L.push(linkFor(c.person || c.key)); L.push(''); }
@@ -1174,13 +1194,14 @@
     if (e.target.closest('a')) return; // links (call, email, WhatsApp) just open
     var t = e.target.closest('[data-tab],[data-act]');
     if (!t) return;
-    if (t.hasAttribute('data-tab')) { ui.tab = t.getAttribute('data-tab'); store('hymn_tab2', ui.tab); ui.open = null; render(); if (ui.tab !== 'chat') window.scrollTo(0, 0); return; }
+    if (t.hasAttribute('data-tab')) { ui.keep = {}; ui.tab = t.getAttribute('data-tab'); store('hymn_tab2', ui.tab); ui.open = null; render(); if (ui.tab !== 'chat') window.scrollTo(0, 0); return; }
     var a = t.getAttribute('data-act'), id = t.getAttribute('data-id');
     if (a === 'filter') { ui.filter = ui.filter === t.getAttribute('data-f') ? 'all' : t.getAttribute('data-f'); ui.tab = 'kit'; render(); return; }
     if (a === 'openitem') { ui.open = ui.open === id ? null : id; render(); return; }
     if (a === 'adding') { ui.adding = !ui.adding; render(); var f = document.getElementById('add_item'); if (f) f.focus(); return; }
     if (a === 'editnotes') { ui.editNotes = !ui.editNotes; render(); return; }
     if (a === 'allflags') { ui.allFlags = !ui.allFlags; render(); return; }
+    if (a === 'fold') { var fk = t.getAttribute('data-k'); ui.folds = ui.folds || {}; ui.folds[fk] = !ui.folds[fk]; render(); return; }
     if (a === 'job') {
       job = t.getAttribute('data-job'); store('hymn_job_' + key, job);
       var cached = load('hymn_state_' + key + '_' + job);
@@ -1241,6 +1262,7 @@
     if (a === 'copy') { copy(t.getAttribute('data-text')); t.textContent = 'Copied'; return; }
     if (a === 'pack' || a === 'confirm' || a === 'task') {
       var ti0 = tickInfo({ a: a, id: id });
+      if (a === 'pack') { ui.keep = ui.keep || {}; ui.keep[id] = true; } // stays in place till you leave the tab
       doTick(a, id);
       if (ti0) showToast({ a: a, id: id, text: ti0.word.charAt(0).toUpperCase() + ti0.word.slice(1) + ' · ' + ti0.name, undo: true, note: !ti0.on });
       return;

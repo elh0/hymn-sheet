@@ -385,3 +385,7 @@ footer .link { font-size: 13px; padding: 0; }
 .mention b { font-weight: 500; }
 .mention .grey { font-size: 13px; margin-left: 4px; }
 .mention.on, .mention:hover { background: var(--hover); }
+
+/* Folds: finished things tucked under one line */
+.fold { margin-top: 8px; }
+.fold .foldbtn { padding: 6px 0; font-size: 14px; text-align: left; }

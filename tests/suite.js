@@ -42,6 +42,12 @@ function check(name, fn) {
     function (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e && e.message)); });
 }
 
+// Packed kit sits in a "Packed" fold under the list: open it to reach a packed item.
+async function openPacked(pg, id) {
+  if (await pg.$('[data-act=openitem][data-id=' + id + ']')) return;
+  var f = await pg.$('[data-act=fold][data-k=kitpacked]');
+  if (f) await f.click();
+}
 async function backendTests() {
   var b = seed();
   await check('unknown link is refused', function () { assert(b.get({ a: 'state', k: 'nope' }).error); });
@@ -445,6 +451,7 @@ async function uiTests() {
     await ep.click('[data-tab=kit]');
   });
   await check('booked roles are left out of "Not booked yet" (Davo is DIT)', async function () {
+    await openPacked(ep, 'i2');
     await ep.click('[data-act=openitem][data-id=i2]');
     var o = await ep.$$eval('select[name=owner] optgroup option', function (l) { return l.map(function (x) { return x.textContent; }); });
     assert(o.indexOf('Grip (not named yet)') >= 0 && o.indexOf('DIT (not named yet)') < 0 && o.indexOf('1st AC (not named yet)') < 0, o.join(', '));
@@ -508,6 +515,7 @@ async function uiTests() {
   });
   await check('phone: Email supplier goes to the supplier contact & production', async function () {
     await page.click('[data-tab=kit]');
+    await openPacked(page, 'i1');
     await page.click('[data-act=openitem][data-id=i1]');
     var href = decodeURIComponent(await page.getAttribute('a.email-sup', 'href'));
     assert(/^mailto:a@x\.com,l@x\.com,dp@x\.com/.test(href) && /Hey Aduke & Louis/.test(href) && /confirm the Sony Venice 8\.6K w\/ Rialto from MCX/.test(href), href);
@@ -588,6 +596,16 @@ async function uiTests() {
     await jp.waitForSelector('h1');
     assert(/Test Job/.test(await jp.textContent('h1')));
     await jp.close();
+  });
+  await check('desktop: answered flags & dropped kit stay off the lists; packed kit folds away', async function () {
+    raw(b, 'ADMIN1', { a: 'add', tab: 'flags', row: { id: 'fz1', job: 'test', text: 'Old question about lenses', status: 'answered (Mike, 2 Dec)', raised_by: 'Inbox check' } });
+    raw(b, 'ADMIN1', { a: 'add', tab: 'items', row: { id: 'iz1', job: 'test', dept: 'Camera', item: 'Scoopic 16mm: DROPPED', qty: '0', supplier: 'Own' } });
+    await ep.reload(); await ep.click('[data-tab=kit]'); await ep.waitForSelector('.filters');
+    var t = await ep.textContent('main');
+    assert(!/Old question about lenses/.test(t), 'answered flag still shows');
+    assert(!/Scoopic 16mm/.test(t) && /Dropped from the job/.test(t), 'dropped item still in the list');
+    await ep.click('[data-act=fold][data-k=kitdropped]');
+    assert(/Scoopic 16mm/.test(await ep.textContent('main')), 'fold does not open');
   });
   await check('no script errors', function () { assert.deepStrictEqual(errors, []); });
   await browser.close(); server.close();
