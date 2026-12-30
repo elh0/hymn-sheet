@@ -1101,7 +1101,8 @@
   function waHref(c, link) { return 'https://wa.me/' + (c.phone || '').replace(/[^\d]/g, '').replace(/^0/, '44') + '?text=' + encodeURIComponent(inviteWhatsApp(c, link)); }
 
   function production() { return S.crew.filter(function (c) { return BOOKER.test(c.role || '') && c.email; }); }
-  function dpEmail() { return window.HYMN_DP_EMAIL || ''; }
+  // Elliot's email comes from the job row (jobs tab, dp_email column), so it isn't in the public code.
+  function dpEmail() { return (S && S.job && S.job.dp_email) || window.HYMN_DP_EMAIL || ''; }
   function supplierContact(sup) { return S.crew.filter(function (c) { return c.email && sup && same(c.role, sup); })[0]; }
 
   function askAbout(i) {
